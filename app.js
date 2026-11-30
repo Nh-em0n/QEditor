@@ -85,7 +85,8 @@
       Syntax: [],
       // filled from LANGS below
       Goto: ["goto.anything", "goto.symbol", "goto.line"],
-      Help: ["help.shortcuts", "keymap.reset"]
+      Help: ["help.shortcuts", "keymap.reset"],
+      GitHub: ["gh.auth", "gh.repo", "gh.file", "gh.commit", "-", "gh.signOut"]
     }
   };
   CONFIG.MENUS.Syntax = CONFIG.LANGS.map((l) => "lang." + l.id);
@@ -1765,7 +1766,7 @@
       f.collapsed.has(path) ? f.collapsed.delete(path) : f.collapsed.add(path);
       changed();
     }
-    async function openFile(id, path) {
+    async function openFile2(id, path) {
       const folder = roots.find((r) => r.id === id);
       const entry = folder && folder.entries.find((e) => e.path === path);
       if (!entry) return;
@@ -1822,7 +1823,7 @@
       }).join("");
     }
     $("#folderInput").addEventListener("change", (e) => addFromInput(e.target));
-    return { open, close, toggle, openFile, renderHTML, get count() {
+    return { open, close, toggle, openFile: openFile2, renderHTML, get count() {
       return roots.length;
     } };
   })();
@@ -1932,7 +1933,7 @@
       try {
         const docs = Docs.list.map((d) => {
           const s = d.sessions[0], c = s.selection.getCursor();
-          return { name: d.name, lang: d.lang, text: s.getValue(), dirty: isModified(d), fromDisk: d.fromDisk, cur: { row: c.row, column: c.column }, top: s.getScrollTop() };
+          return { name: d.name, lang: d.lang, text: s.getValue(), dirty: isModified(d), fromDisk: d.fromDisk, gh: d.gh || null, cur: { row: c.row, column: c.column }, top: s.getScrollTop() };
         });
         const idx = (i) => Math.max(0, Docs.list.findIndex((d) => d.id === (App.panes[i] && App.panes[i].docId)));
         Store.setJSON("session", { docs, panes: App.panes.map((p, i) => idx(i)), layout: UIState.layout, active: App.active, untitled: Docs.untitled });
@@ -1945,7 +1946,7 @@
       if (!data || !Array.isArray(data.docs) || !data.docs.length) return false;
       Docs.untitled = data.untitled || 0;
       data.docs.forEach((d) => {
-        const doc = Docs.create({ name: d.name, text: d.text, lang: d.lang, dirty: d.dirty, fromDisk: d.fromDisk });
+        const doc = Docs.create({ name: d.name, text: d.text, lang: d.lang, dirty: d.dirty, fromDisk: d.fromDisk, gh: d.gh });
         const s = doc.sessions[0];
         if (d.cur) s.selection.moveCursorTo(d.cur.row, d.cur.column);
         if (d.top) s.setScrollTop(d.top);
@@ -2149,7 +2150,7 @@
     create(o) {
       const id = "d" + ++this.seq;
       const lang = o.lang || Langs.detect(o.name);
-      const doc = { id, name: o.name, lang, handle: o.handle || null, fromDisk: !!o.fromDisk, forceDirty: !!o.dirty, sessions: Array(MAX_PANES).fill(null), _m: false };
+      const doc = { id, name: o.name, lang, handle: o.handle || null, gh: o.gh || null, fromDisk: !!o.fromDisk, forceDirty: !!o.dirty, sessions: Array(MAX_PANES).fill(null), _m: false };
       const s = new ace.EditSession(o.text || "");
       s.setUndoManager(new AceUndoManager());
       Sessions.prep(s, lang);
@@ -2364,11 +2365,17 @@
     const el = $("#palette"), modal = new bootstrap.Modal(el, { backdrop: true, keyboard: false });
     const input = $("#palInput"), listEl = $("#palList"), foot = $("#palFoot"), iconEl = $("#palIcon");
     let items = [], active = 0, committed = false, isOpen = false, revertFn = null, scrollTop = 0;
+    const providers = /* @__PURE__ */ new Map();
+    let modeToken = 0;
+    function registerMode(prefix, provider) {
+      providers.set(prefix, provider);
+    }
     const HINTS = {
       cmd: ["<kbd>\u2191</kbd><kbd>\u2193</kbd> navigate", "<kbd>Enter</kbd> run", "<kbd>Esc</kbd> close", "<kbd>:</kbd> line \xB7 <kbd>@</kbd> symbol \xB7 clear for files"],
       line: ["Type a line number, e.g. <kbd>:120</kbd> or <kbd>:120:8</kbd>", "<kbd>Enter</kbd> go"],
       sym: ["<kbd>\u2191</kbd><kbd>\u2193</kbd> preview", "<kbd>Enter</kbd> jump"],
-      file: ["<kbd>\u2191</kbd><kbd>\u2193</kbd> navigate", "<kbd>Enter</kbd> switch tab", "<kbd>&gt;</kbd> commands \xB7 <kbd>:</kbd> line \xB7 <kbd>@</kbd> symbol"]
+      file: ["<kbd>\u2191</kbd><kbd>\u2193</kbd> navigate", "<kbd>Enter</kbd> switch tab", "<kbd>&gt;</kbd> commands \xB7 <kbd>:</kbd> line \xB7 <kbd>@</kbd> symbol"],
+      gh: ["<kbd>\u2191</kbd><kbd>\u2193</kbd> navigate", "<kbd>Enter</kbd> open", "<kbd>Esc</kbd> close"]
     };
     function cmdItems(q) {
       const recents = Recent.get();
@@ -2463,6 +2470,32 @@
     function build() {
       const v = input.value, c = v[0];
       let mode, ic;
+      const provider = providers.get(c);
+      if (provider) {
+        const seq = ++modeToken;
+        mode = provider.mode || "gh";
+        ic = provider.icon || "bi-github";
+        iconEl.className = "bi " + ic;
+        input.placeholder = provider.placeholder || "GitHub\u2026";
+        foot.innerHTML = (provider.hint || HINTS.gh || []).map((h) => `<span>${h}</span>`).join("");
+        items = [{ key: "loading", disabled: true, icon: '<i class="bi bi-hourglass-split"></i>', html: "Loading\u2026", right: "" }];
+        active = 0;
+        render();
+        Promise.resolve().then(() => provider.items(v.slice(1))).then((list) => {
+          if (seq !== modeToken || !isOpen || input.value[0] !== c) return;
+          items = Array.isArray(list) && list.length ? list : [{ key: "empty", disabled: true, html: "No matches", right: "" }];
+          active = items.findIndex((i) => !i.disabled);
+          if (active < 0) active = 0;
+          render();
+        }).catch((err) => {
+          if (seq !== modeToken || !isOpen || input.value[0] !== c) return;
+          items = [{ key: "error", disabled: true, icon: '<i class="bi bi-exclamation-triangle"></i>', html: esc(String(err && err.message || err)), right: "" }];
+          active = 0;
+          render();
+        });
+        return;
+      }
+      modeToken++;
       if (c === ">") {
         mode = "cmd";
         items = cmdItems(v.slice(1));
@@ -2599,10 +2632,85 @@
         commit();
       }
     });
-    return { show, get isOpen() {
+    return { show, registerMode, get isOpen() {
       return isOpen;
     } };
   })();
+
+  // src/editor/share.js
+  var SHARED_NAME = "Shared code.txt";
+  var loadedHash = null;
+  function utf8ToBase64(str) {
+    const utf8Bytes = new TextEncoder().encode(str);
+    let binaryString = "";
+    const chunkSize = 32768;
+    for (let i = 0; i < utf8Bytes.length; i += chunkSize) {
+      const chunk = utf8Bytes.subarray(i, i + chunkSize);
+      binaryString += String.fromCharCode.apply(null, chunk);
+    }
+    return btoa(binaryString);
+  }
+  function base64ToUtf8(str) {
+    const binaryString = atob(str);
+    const bytes = new Uint8Array(binaryString.length);
+    for (let i = 0; i < binaryString.length; i++) bytes[i] = binaryString.charCodeAt(i);
+    return new TextDecoder().decode(bytes);
+  }
+  function codeFromHash(hash = location.hash) {
+    const raw = String(hash || "").replace(/^#/, "");
+    if (!raw) return null;
+    let encoded = raw;
+    try {
+      encoded = decodeURIComponent(raw);
+    } catch (e) {
+    }
+    try {
+      return base64ToUtf8(encoded);
+    } catch (e) {
+      return null;
+    }
+  }
+  function linkForCode(text) {
+    return location.href.split("#")[0] + "#" + utf8ToBase64(text);
+  }
+  async function copyText(text) {
+    try {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(text);
+        return true;
+      }
+    } catch (e) {
+    }
+    try {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.setAttribute("readonly", "");
+      ta.style.cssText = "position:fixed;left:-9999px;top:0;opacity:0";
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand("copy");
+      ta.remove();
+      return ok;
+    } catch (e) {
+      return false;
+    }
+  }
+  function openCodeFromHash() {
+    const hash = location.hash;
+    if (!hash || hash === loadedHash) return false;
+    loadedHash = hash;
+    const text = codeFromHash(hash);
+    if (text == null) return false;
+    const existing = Docs.list.find((d) => d.name === SHARED_NAME && d.sessions[0].getValue() === text);
+    const doc = existing || Docs.create({ name: SHARED_NAME, text });
+    Docs.activate(doc, App.active);
+    toast("Loaded code from URL", { icon: "bi-link-45deg" });
+    return true;
+  }
+  function initHashCode() {
+    openCodeFromHash();
+    window.addEventListener("hashchange", () => openCodeFromHash());
+  }
 
   // src/editor/commands/file-commands.js
   cmd("file.new", "File", "New File", "Alt+N", () => Docs.newFile(), { aliases: ["Ctrl+N", "Ctrl+Alt+N"] });
@@ -2996,6 +3104,197 @@
     toast("Key bindings reset to defaults", { icon: "bi-arrow-counterclockwise" });
   });
 
+  // src/editor/github.js
+  var API = "https://api.github.com";
+  var TOKEN_KEY = "ghToken";
+  var CTX_KEY = "ghRepo";
+  var pickerMode = "repos";
+  var token = () => Store.get(TOKEN_KEY, "") || "";
+  function setToken(t) {
+    if (t && t.trim()) Store.set(TOKEN_KEY, t.trim());
+    else Store.remove(TOKEN_KEY);
+  }
+  var clearToken = () => Store.remove(TOKEN_KEY);
+  var context = () => Store.getJSON(CTX_KEY, null);
+  var setContext = (repo) => Store.setJSON(CTX_KEY, repo);
+  var isAuthed = () => !!token();
+  function headers() {
+    return {
+      Accept: "application/vnd.github+json",
+      "X-GitHub-Api-Version": "2022-11-28",
+      Authorization: `Bearer ${token()}`
+    };
+  }
+  async function request(path, { method = "GET", body } = {}) {
+    const res = await fetch(API + path, {
+      method,
+      headers: headers(),
+      body: body == null ? void 0 : JSON.stringify(body)
+    });
+    let data = null;
+    try {
+      data = await res.json();
+    } catch (e) {
+    }
+    if (!res.ok) {
+      const msg = data && (data.message || data.error_description) || `${res.status} ${res.statusText}`;
+      if (res.status === 401) clearToken();
+      throw new Error(msg);
+    }
+    return data;
+  }
+  var encodePath = (p) => String(p).split("/").map(encodeURIComponent).join("/");
+  var listRepos = () => request("/user/repos?per_page=100&sort=updated&affiliation=owner,collaborator,organization_member");
+  async function repoTree() {
+    const ctx = context();
+    if (!ctx) throw new Error("Choose a repository first");
+    const data = await request(`/repos/${ctx.owner}/${ctx.repo}/git/trees/${encodeURIComponent(ctx.branch)}?recursive=1`);
+    if (data.truncated) toast("GitHub truncated the file list for this repository", { type: "warn" });
+    return data.tree.filter((e) => e.type === "blob" && e.path).map((e) => e.path);
+  }
+  async function readFile(path) {
+    const ctx = context();
+    const data = await request(`/repos/${ctx.owner}/${ctx.repo}/contents/${encodePath(path)}?ref=${encodeURIComponent(ctx.branch)}`);
+    return { text: base64ToUtf8(String(data.content || "").replace(/\s/g, "")), sha: data.sha };
+  }
+  async function openFile(path) {
+    const ctx = context();
+    if (!ctx) throw new Error("Choose a repository first");
+    const key = { owner: ctx.owner, repo: ctx.repo, path };
+    const existing = Docs.list.find((d) => d.gh && d.gh.owner === key.owner && d.gh.repo === key.repo && d.gh.path === key.path && !isModified(d));
+    if (existing) {
+      Docs.activate(existing, App.active);
+      return existing;
+    }
+    const { text, sha } = await readFile(path);
+    const doc = Docs.create({ name: path.split("/").pop(), text, gh: { ...key, branch: ctx.branch, sha } });
+    Docs.activate(doc, App.active);
+    toast(`Opened ${ctx.full_name || ctx.owner + "/" + ctx.repo}/${path}`, { icon: "bi-github" });
+    return doc;
+  }
+  async function commitFiles(message, changes) {
+    const ctx = context();
+    if (!ctx) throw new Error("Choose a repository first");
+    const entries = [];
+    for (const c of changes) {
+      const blob = await request(`/repos/${ctx.owner}/${ctx.repo}/git/blobs`, { method: "POST", body: { content: c.text, encoding: "utf-8" } });
+      entries.push({ path: c.path, mode: "100644", type: "blob", sha: blob.sha });
+    }
+    const ref = await request(`/repos/${ctx.owner}/${ctx.repo}/git/ref/heads/${encodeURIComponent(ctx.branch)}`);
+    const head = await request(`/repos/${ctx.owner}/${ctx.repo}/git/commits/${ref.object.sha}`);
+    const tree = await request(`/repos/${ctx.owner}/${ctx.repo}/git/trees`, { method: "POST", body: { base_tree: head.tree.sha, tree: entries } });
+    const commit = await request(`/repos/${ctx.owner}/${ctx.repo}/git/commits`, { method: "POST", body: { message, tree: tree.sha, parents: [ref.object.sha] } });
+    await request(`/repos/${ctx.owner}/${ctx.repo}/git/refs/heads/${encodeURIComponent(ctx.branch)}`, { method: "PATCH", body: { sha: commit.sha, force: false } });
+    return commit.sha;
+  }
+  function showPicker(mode) {
+    pickerMode = mode;
+    Palette.show("!");
+  }
+  async function signIn() {
+    const entered = await Dialog.prompt("GitHub token", "Paste a personal access token with repo access (leave empty to clear).", token());
+    if (entered == null) return;
+    if (!entered.trim()) {
+      clearToken();
+      toast("GitHub token cleared");
+      return;
+    }
+    setToken(entered);
+    try {
+      const user = await request("/user");
+      toast(`Signed in as ${user.login}`, { icon: "bi-github" });
+    } catch (e) {
+      clearToken();
+      toast("GitHub sign-in failed: " + e.message, { type: "error" });
+    }
+  }
+  function signOut() {
+    clearToken();
+    toast("GitHub token cleared");
+  }
+  async function commitChanges() {
+    const changes = Docs.list.filter((d) => d.gh && isModified(d)).map((d) => ({ path: d.gh.path, text: d.sessions[0].getValue(), doc: d }));
+    if (!changes.length) {
+      toast("No edited GitHub files to commit", { type: "warn" });
+      return;
+    }
+    const ctx = context();
+    if (!ctx) {
+      toast("Choose a repository first", { type: "warn" });
+      return;
+    }
+    const message = await Dialog.prompt("Commit to GitHub", `Commit ${changes.length} file(s) to ${ctx.full_name || ctx.owner + "/" + ctx.repo} on ${ctx.branch}:`, "");
+    if (message == null || !message.trim()) return;
+    toast("Committing to GitHub\u2026", { icon: "bi-hourglass-split" });
+    try {
+      const sha = await commitFiles(message.trim(), changes);
+      changes.forEach((c) => {
+        c.doc.gh.sha = sha;
+        Docs.markClean(c.doc);
+      });
+      toast(`Committed ${changes.length} file(s) \xB7 ${sha.slice(0, 7)}`, { icon: "bi-github" });
+    } catch (e) {
+      toast("GitHub commit failed: " + e.message, { type: "error" });
+    }
+  }
+  Palette.registerMode("!", {
+    mode: "gh",
+    icon: "bi-github",
+    placeholder: "GitHub: type to filter repos, then files",
+    hint: ["<kbd>\u2191</kbd><kbd>\u2193</kbd> navigate", "<kbd>Enter</kbd> open", "<kbd>Esc</kbd> close"],
+    async items(q) {
+      const query = q.trim();
+      if (!isAuthed()) return [{ key: "auth", icon: '<i class="bi bi-key"></i>', html: "Set a GitHub token to continue", right: '<span class="badge-r">Enter</span>', run: () => Commands.exec("gh.auth") }];
+      if (pickerMode === "repos") {
+        const repos = await listRepos();
+        const arr2 = repos.map((r) => {
+          const m = fuzzy(query, r.full_name);
+          return m ? { r, m } : null;
+        }).filter(Boolean);
+        if (query) arr2.sort((a, b) => b.m.score - a.m.score);
+        if (!arr2.length) return [{ key: "none", disabled: true, html: "No repositories match", right: "" }];
+        return arr2.slice(0, 150).map(({ r, m }) => ({
+          key: r.full_name,
+          icon: `<i class="bi ${r.private ? "bi-lock" : "bi-repo"}"></i>`,
+          html: hlHtml(r.full_name, query ? m.idx : []),
+          right: `<span>${r.private ? "private" : "public"}</span>`,
+          run: () => {
+            setContext({ owner: r.owner.login, repo: r.name, branch: r.default_branch, default_branch: r.default_branch, full_name: r.full_name });
+            toast(`Selected ${r.full_name}`, { icon: "bi-github" });
+            showPicker("files");
+          }
+        }));
+      }
+      const ctx = context();
+      if (!ctx) return [{ key: "repo", icon: '<i class="bi bi-repo"></i>', html: "Choose a repository first", right: '<span class="badge-r">Enter</span>', run: () => showPicker("repos") }];
+      const paths = await repoTree();
+      const arr = paths.map((p) => {
+        const m = fuzzy(query, p);
+        return m ? { p, m } : null;
+      }).filter(Boolean);
+      if (query) arr.sort((a, b) => b.m.score - a.m.score);
+      if (!arr.length) return [{ key: "none", disabled: true, html: "No files match", right: "" }];
+      return arr.slice(0, 300).map(({ p, m }) => {
+        const lang = Langs.detect(p);
+        const edited = Docs.list.some((d) => d.gh && d.gh.owner === ctx.owner && d.gh.repo === ctx.repo && d.gh.path === p && isModified(d));
+        return {
+          key: p,
+          icon: `<i class="bi ${Langs.icon(lang)}" style="color:${Langs.color(lang)}"></i>`,
+          html: hlHtml(p, query ? m.idx : []),
+          right: `${edited ? '<span style="color:var(--accent)">\u25CF edited</span>' : ""}<span>${Langs.name(lang)}</span>`,
+          run: () => openFile(p).catch((err) => toast("GitHub open failed: " + err.message, { type: "error" }))
+        };
+      });
+    }
+  });
+
+  // src/editor/commands/github-commands.js
+  cmd("gh.auth", "GitHub", "Set Token\u2026", "", signIn, { checked: isAuthed });
+  cmd("gh.repo", "GitHub", "Open Repository\u2026", "", () => showPicker("repos"));
+  cmd("gh.file", "GitHub", "Open File\u2026", "", () => showPicker("files"));
+  cmd("gh.commit", "GitHub", "Commit Changes\u2026", "", commitChanges);
+  cmd("gh.signOut", "GitHub", "Sign Out", "", signOut);
+
   // src/editor/menus.js
   var Menus = {
     el: $("#menubar"),
@@ -3075,75 +3374,6 @@ A keyboard-driven code editor that runs in the browser.
 2. Ctrl+D selects the next occurrence of the current word.
 3. Esc returns to a single cursor.
 `;
-
-  // src/editor/share.js
-  const SHARED_NAME = "Shared code.txt";
-  let loadedHash = null;
-
-  function utf8ToBase64(str) {
-    const utf8Bytes = new TextEncoder().encode(str);
-    let binaryString = "";
-    const chunkSize = 0x8000;
-    for (let i = 0; i < utf8Bytes.length; i += chunkSize) {
-      const chunk = utf8Bytes.subarray(i, i + chunkSize);
-      binaryString += String.fromCharCode.apply(null, chunk);
-    }
-    return btoa(binaryString);
-  }
-
-  function base64ToUtf8(str) {
-    const binaryString = atob(str);
-    const bytes = new Uint8Array(binaryString.length);
-    for (let i = 0; i < binaryString.length; i++) bytes[i] = binaryString.charCodeAt(i);
-    return new TextDecoder().decode(bytes);
-  }
-
-  function codeFromHash(hash = location.hash) {
-    const raw = String(hash || "").replace(/^#/, "");
-    if (!raw) return null;
-    let encoded = raw;
-    try { encoded = decodeURIComponent(raw); } catch (e) { /* malformed escapes: use the raw fragment */ }
-    try { return base64ToUtf8(encoded); } catch (e) { return null; }
-  }
-
-  function linkForCode(text) {
-    return location.href.split("#")[0] + "#" + utf8ToBase64(text);
-  }
-
-  async function copyText(text) {
-    try {
-      if (navigator.clipboard && window.isSecureContext) { await navigator.clipboard.writeText(text); return true; }
-    } catch (e) { /* fall through to the legacy copy path */ }
-    try {
-      const ta = document.createElement("textarea");
-      ta.value = text;
-      ta.setAttribute("readonly", "");
-      ta.style.cssText = "position:fixed;left:-9999px;top:0;opacity:0";
-      document.body.appendChild(ta);
-      ta.select();
-      const ok = document.execCommand("copy");
-      ta.remove();
-      return ok;
-    } catch (e) { return false; }
-  }
-
-  function openCodeFromHash() {
-    const hash = location.hash;
-    if (!hash || hash === loadedHash) return false;
-    loadedHash = hash;
-    const text = codeFromHash(hash);
-    if (text == null) return false;
-    const existing = Docs.list.find((d) => d.name === SHARED_NAME && d.sessions[0].getValue() === text);
-    const doc = existing || Docs.create({ name: SHARED_NAME, text });
-    Docs.activate(doc, App.active);
-    toast("Loaded code from URL", { icon: "bi-link-45deg" });
-    return true;
-  }
-
-  function initHashCode() {
-    openCodeFromHash();
-    window.addEventListener("hashchange", () => openCodeFromHash());
-  }
 
   // src/editor/boot.js
   function boot() {

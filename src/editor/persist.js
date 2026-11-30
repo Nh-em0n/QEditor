@@ -18,7 +18,7 @@ export const Persist = {
     try {
       const docs = Docs.list.map(d => {
         const s = d.sessions[0], c = s.selection.getCursor();
-        return { name: d.name, lang: d.lang, text: s.getValue(), dirty: isModified(d), fromDisk: d.fromDisk, cur: { row: c.row, column: c.column }, top: s.getScrollTop() };
+        return { name: d.name, lang: d.lang, text: s.getValue(), dirty: isModified(d), fromDisk: d.fromDisk, gh: d.gh || null, cur: { row: c.row, column: c.column }, top: s.getScrollTop() };
       });
       /** Finds the index of the document shown in a pane. */
       const idx = i => Math.max(0, Docs.list.findIndex(d => d.id === (App.panes[i] && App.panes[i].docId)));
@@ -31,7 +31,7 @@ export const Persist = {
     if (!data || !Array.isArray(data.docs) || !data.docs.length) return false;
     Docs.untitled = data.untitled || 0;
     data.docs.forEach(d => {
-      const doc = Docs.create({ name: d.name, text: d.text, lang: d.lang, dirty: d.dirty, fromDisk: d.fromDisk });
+      const doc = Docs.create({ name: d.name, text: d.text, lang: d.lang, dirty: d.dirty, fromDisk: d.fromDisk, gh: d.gh });
       const s = doc.sessions[0];
       if (d.cur) s.selection.moveCursorTo(d.cur.row, d.cur.column);
       if (d.top) s.setScrollTop(d.top);

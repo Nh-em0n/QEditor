@@ -75,7 +75,8 @@ export const CONFIG = {
     Layout: ['layout.single', 'layout.cols2', 'layout.cols3', 'layout.rows2', 'layout.rows3', 'layout.grid4', 'layout.left2', 'layout.top2', '-', 'view.focusNext', 'view.focusPrev', 'pane.openNext'],
     Syntax: [],   // filled from LANGS below
     Goto: ['goto.anything', 'goto.symbol', 'goto.line'],
-    Help: ['help.shortcuts', 'keymap.reset']
+    Help: ['help.shortcuts', 'keymap.reset'],
+    GitHub: ['gh.auth', 'gh.repo', 'gh.file', 'gh.commit', '-', 'gh.signOut']
   }
 };
 CONFIG.MENUS.Syntax = CONFIG.LANGS.map(l => 'lang.' + l.id);

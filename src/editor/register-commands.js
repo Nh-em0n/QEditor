@@ -7,3 +7,4 @@ import "./commands/view-commands.js";
 import "./commands/layout-commands.js";
 import "./commands/prefs-commands.js";
 import "./commands/help-commands.js";
+import "./commands/github-commands.js";

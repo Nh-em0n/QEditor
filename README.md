@@ -22,6 +22,15 @@ address bar opens the new code too. Use **File → Copy Code Link** (or the comm
 palette) to create such a link from the active document; encoding/decoding lives in
 `src/editor/share.js` (`utf8ToBase64` / `base64ToUtf8`).
 
+### GitHub editing
+
+Use the **GitHub** menu (or the command palette) to authenticate with a personal
+access token, pick one of your repositories, and open any file from it. Edits stay
+local until you choose **GitHub → Commit Changes…**, which asks for one commit
+message and commits every edited GitHub file together to the selected branch.
+The token and selected repository are remembered in local storage; the token is
+cleared automatically if GitHub rejects it.
+
 There are no npm files. `src/` is the readable ES-module source; `app.js` is the
 prebuilt bundle the page loads. If you edit `src/`, regenerate `app.js` with esbuild:
 
@@ -46,6 +55,8 @@ src/editor/
   app.js  docs.js          active pane state, documents, sessions, tab lifecycle
   files.js  folders.js     file I/O and the open-folder explorer
   share.js                Base64 URL code links and fragment loading
+  github.js               GitHub token auth, repo/file palette, batched commits
+  commands/github-commands.js  GitHub command definitions
   persist.js               hot-exit session persistence
   panes.js  minimap.js     Ace panes and the canvas minimap
   find.js  ops.js          find/replace and multi-cursor editing operations

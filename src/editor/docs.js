@@ -40,7 +40,7 @@ export const Docs = {
   create(o) {
     const id = 'd' + (++this.seq);
     const lang = o.lang || Langs.detect(o.name);
-    const doc = { id, name: o.name, lang, handle: o.handle || null, fromDisk: !!o.fromDisk, forceDirty: !!o.dirty, sessions: Array(MAX_PANES).fill(null), _m: false };
+    const doc = { id, name: o.name, lang, handle: o.handle || null, gh: o.gh || null, fromDisk: !!o.fromDisk, forceDirty: !!o.dirty, sessions: Array(MAX_PANES).fill(null), _m: false };
     const s = new ace.EditSession(o.text || '');
     s.setUndoManager(new AceUndoManager());      // a bare EditSession only has a stub manager (no isClean / real history)
     Sessions.prep(s, lang);

@@ -1,5 +1,5 @@
 /* Command palette: commands, files, lines, and symbols. */
-import { $, $$, clamp } from "./util.js";
+import { $, $$, clamp, esc } from "./util.js";
 import { Commands, Recent } from "./commands.js";
 import { Keys } from "./keys.js";
 import { Docs, isModified } from "./docs.js";
@@ -16,11 +16,16 @@ export const Palette = (() => {
   const el = $('#palette'), modal = new bootstrap.Modal(el, { backdrop: true, keyboard: false });
   const input = $('#palInput'), listEl = $('#palList'), foot = $('#palFoot'), iconEl = $('#palIcon');
   let items = [], active = 0, committed = false, isOpen = false, revertFn = null, scrollTop = 0;
+  const providers = new Map();
+  let modeToken = 0;
+  /** Registers an async palette mode behind a one-character prefix (e.g. `!`). */
+  function registerMode(prefix, provider) { providers.set(prefix, provider); }
   const HINTS = {
     cmd: ['<kbd>↑</kbd><kbd>↓</kbd> navigate', '<kbd>Enter</kbd> run', '<kbd>Esc</kbd> close', '<kbd>:</kbd> line · <kbd>@</kbd> symbol · clear for files'],
     line: ['Type a line number, e.g. <kbd>:120</kbd> or <kbd>:120:8</kbd>', '<kbd>Enter</kbd> go'],
     sym: ['<kbd>↑</kbd><kbd>↓</kbd> preview', '<kbd>Enter</kbd> jump'],
-    file: ['<kbd>↑</kbd><kbd>↓</kbd> navigate', '<kbd>Enter</kbd> switch tab', '<kbd>&gt;</kbd> commands · <kbd>:</kbd> line · <kbd>@</kbd> symbol']
+    file: ['<kbd>↑</kbd><kbd>↓</kbd> navigate', '<kbd>Enter</kbd> switch tab', '<kbd>&gt;</kbd> commands · <kbd>:</kbd> line · <kbd>@</kbd> symbol'],
+    gh: ['<kbd>↑</kbd><kbd>↓</kbd> navigate', '<kbd>Enter</kbd> open', '<kbd>Esc</kbd> close']
   };
 
   /** Build palette rows for registered commands, ranked by recency and fuzzy score. */
@@ -93,6 +98,28 @@ export const Palette = (() => {
   function build() {
     const v = input.value, c = v[0];
     let mode, ic;
+    const provider = providers.get(c);
+    if (provider) {
+      const seq = ++modeToken;
+      mode = provider.mode || 'gh'; ic = provider.icon || 'bi-github';
+      iconEl.className = 'bi ' + ic;
+      input.placeholder = provider.placeholder || 'GitHub…';
+      foot.innerHTML = (provider.hint || HINTS.gh || []).map(h => `<span>${h}</span>`).join('');
+      items = [{ key: 'loading', disabled: true, icon: '<i class="bi bi-hourglass-split"></i>', html: 'Loading…', right: '' }];
+      active = 0; render();
+      Promise.resolve().then(() => provider.items(v.slice(1))).then(list => {
+        if (seq !== modeToken || !isOpen || input.value[0] !== c) return;
+        items = Array.isArray(list) && list.length ? list : [{ key: 'empty', disabled: true, html: 'No matches', right: '' }];
+        active = items.findIndex(i => !i.disabled); if (active < 0) active = 0;
+        render();
+      }).catch(err => {
+        if (seq !== modeToken || !isOpen || input.value[0] !== c) return;
+        items = [{ key: 'error', disabled: true, icon: '<i class="bi bi-exclamation-triangle"></i>', html: esc(String(err && err.message || err)), right: '' }];
+        active = 0; render();
+      });
+      return;
+    }
+    modeToken++;
     if (c === '>') { mode = 'cmd'; items = cmdItems(v.slice(1)); ic = 'bi-terminal'; }
     else if (c === ':') { mode = 'line'; items = lineItems(v.slice(1)); ic = 'bi-hash'; }
     else if (c === '@') { mode = 'sym'; items = symItems(v.slice(1)); ic = 'bi-braces'; }
@@ -172,5 +199,5 @@ export const Palette = (() => {
   });
   listEl.addEventListener('mousemove', e => { const li = e.target.closest('.pal-item'); if (li && +li.dataset.i !== active && !items[+li.dataset.i].disabled) setActive(+li.dataset.i); });
   listEl.addEventListener('click', e => { const li = e.target.closest('.pal-item'); if (li) { active = +li.dataset.i; commit(); } });
-  return { show, get isOpen() { return isOpen; } };
+  return { show, registerMode, get isOpen() { return isOpen; } };
 })();

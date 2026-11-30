@@ -7,6 +7,28 @@
 A keyboard-driven, multi-pane code editor that runs in the browser. It uses **plain
 JavaScript ES modules** — no framework, no TypeScript, no CSS utility build step.
 
+### Run it
+
+**Just double-click `index.html`.** No server, install, or internet connection is
+needed: `app.js` is a prebuilt classic-script bundle of the ES modules, and all
+Ace / Bootstrap / icon assets are vendored in `vendor/`.
+
+### Share code through the URL
+
+Append a Base64-encoded UTF-8 code fragment to the page URL, e.g.
+`index.html#SGVsbG8sIHdvcmxkIQ==`. On load the editor decodes the fragment and
+opens the code in a new tab named `Shared code.txt`. Changing the fragment in the
+address bar opens the new code too. Use **File → Copy Code Link** (or the command
+palette) to create such a link from the active document; encoding/decoding lives in
+`src/editor/share.js` (`utf8ToBase64` / `base64ToUtf8`).
+
+There are no npm files. `src/` is the readable ES-module source; `app.js` is the
+prebuilt bundle the page loads. If you edit `src/`, regenerate `app.js` with esbuild:
+
+```bash
+esbuild src/main.js --bundle --format=iife --target=es2020 --outfile=app.js --legal-comments=none
+```
+
 ### Project structure
 
 ```
@@ -23,6 +45,7 @@ src/editor/
   boot.js                  wires the shell, restores the session, starts the app
   app.js  docs.js          active pane state, documents, sessions, tab lifecycle
   files.js  folders.js     file I/O and the open-folder explorer
+  share.js                Base64 URL code links and fragment loading
   persist.js               hot-exit session persistence
   panes.js  minimap.js     Ace panes and the canvas minimap
   find.js  ops.js          find/replace and multi-cursor editing operations

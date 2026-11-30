@@ -7,6 +7,7 @@ import { App } from "../app.js";
 import { Dialog } from "../dialog.js";
 import { Palette } from "../palette.js";
 import { toast } from "../toast.js";
+import { linkForCode, copyText } from "../share.js";
 
 /** Create a new untitled document. */
 cmd('file.new', 'File', 'New File', 'Alt+N', () => Docs.newFile(), { aliases: ['Ctrl+N', 'Ctrl+Alt+N'] });
@@ -38,6 +39,13 @@ cmd('file.copyName', 'File', 'Copy File Name', '', () => {
   const n = App.doc().name;
   const done = () => toast('Copied "' + n + '"', { icon: 'bi-clipboard-check' });
   try { navigator.clipboard.writeText(n).then(done, () => toast('Clipboard unavailable', { type: 'warn' })); } catch (e) { toast('Clipboard unavailable', { type: 'warn' }); }
+});
+
+/** Copy a URL that opens the active document's code in a new tab. */
+cmd('file.copyLink', 'File', 'Copy Code Link', '', async () => {
+  const url = linkForCode(App.doc().sessions[0].getValue());
+  const ok = await copyText(url);
+  toast(ok ? 'Copied code link' : 'Clipboard unavailable', { icon: ok ? 'bi-link-45deg' : 'bi-exclamation-triangle', type: ok ? 'info' : 'warn' });
 });
 
 /** Open the command palette in command mode. */

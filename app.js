@@ -2628,6 +2628,11 @@
       toast("Clipboard unavailable", { type: "warn" });
     }
   });
+  cmd("file.copyLink", "File", "Copy Code Link", "", async () => {
+    const url = linkForCode(App.doc().sessions[0].getValue());
+    const ok = await copyText(url);
+    toast(ok ? "Copied code link" : "Clipboard unavailable", { icon: ok ? "bi-link-45deg" : "bi-exclamation-triangle", type: ok ? "info" : "warn" });
+  });
   cmd("palette.commands", "Goto", "Command Palette", "Ctrl+Shift+P", () => Palette.show(">"), { aliases: ["F1"] });
   cmd("goto.anything", "Goto", "Goto Anything (Switch File)", "Ctrl+P", () => Palette.show(""));
   cmd("goto.line", "Goto", "Go to Line\u2026", "Ctrl+G", () => Palette.show(":"));
@@ -3071,6 +3076,75 @@ A keyboard-driven code editor that runs in the browser.
 3. Esc returns to a single cursor.
 `;
 
+  // src/editor/share.js
+  const SHARED_NAME = "Shared code.txt";
+  let loadedHash = null;
+
+  function utf8ToBase64(str) {
+    const utf8Bytes = new TextEncoder().encode(str);
+    let binaryString = "";
+    const chunkSize = 0x8000;
+    for (let i = 0; i < utf8Bytes.length; i += chunkSize) {
+      const chunk = utf8Bytes.subarray(i, i + chunkSize);
+      binaryString += String.fromCharCode.apply(null, chunk);
+    }
+    return btoa(binaryString);
+  }
+
+  function base64ToUtf8(str) {
+    const binaryString = atob(str);
+    const bytes = new Uint8Array(binaryString.length);
+    for (let i = 0; i < binaryString.length; i++) bytes[i] = binaryString.charCodeAt(i);
+    return new TextDecoder().decode(bytes);
+  }
+
+  function codeFromHash(hash = location.hash) {
+    const raw = String(hash || "").replace(/^#/, "");
+    if (!raw) return null;
+    let encoded = raw;
+    try { encoded = decodeURIComponent(raw); } catch (e) { /* malformed escapes: use the raw fragment */ }
+    try { return base64ToUtf8(encoded); } catch (e) { return null; }
+  }
+
+  function linkForCode(text) {
+    return location.href.split("#")[0] + "#" + utf8ToBase64(text);
+  }
+
+  async function copyText(text) {
+    try {
+      if (navigator.clipboard && window.isSecureContext) { await navigator.clipboard.writeText(text); return true; }
+    } catch (e) { /* fall through to the legacy copy path */ }
+    try {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.setAttribute("readonly", "");
+      ta.style.cssText = "position:fixed;left:-9999px;top:0;opacity:0";
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand("copy");
+      ta.remove();
+      return ok;
+    } catch (e) { return false; }
+  }
+
+  function openCodeFromHash() {
+    const hash = location.hash;
+    if (!hash || hash === loadedHash) return false;
+    loadedHash = hash;
+    const text = codeFromHash(hash);
+    if (text == null) return false;
+    const existing = Docs.list.find((d) => d.name === SHARED_NAME && d.sessions[0].getValue() === text);
+    const doc = existing || Docs.create({ name: SHARED_NAME, text });
+    Docs.activate(doc, App.active);
+    toast("Loaded code from URL", { icon: "bi-link-45deg" });
+    return true;
+  }
+
+  function initHashCode() {
+    openCodeFromHash();
+    window.addEventListener("hashchange", () => openCodeFromHash());
+  }
+
   // src/editor/boot.js
   function boot() {
     Themes.init();
@@ -3090,6 +3164,7 @@ A keyboard-driven code editor that runs in the browser.
       Docs.create({ name: "Welcome.md", text: SAMPLE_MD });
       Docs.activate(a, 0);
     }
+    initHashCode();
     $("#btnSidebar").addEventListener("click", () => Commands.exec("view.sidebar"));
     $("#btnPalette").addEventListener("click", () => Commands.exec("palette.commands"));
     $("#btnNew").addEventListener("click", () => Commands.exec("file.new"));

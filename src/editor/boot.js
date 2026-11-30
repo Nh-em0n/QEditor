@@ -20,6 +20,7 @@ import { App } from "./app.js";
 import { Pick } from "./picker.js";
 import { Layout } from "./layout.js";
 import { SAMPLE_JS, SAMPLE_MD } from "./samples.js";
+import { initHashCode } from "./share.js";
 
 /** Initializes the shell, restores the session or samples, and wires the toolbar. */
 export function boot() {
@@ -35,6 +36,7 @@ export function boot() {
     Docs.create({ name: 'Welcome.md', text: SAMPLE_MD });
     Docs.activate(a, 0);
   }
+  initHashCode(); // open code embedded in the URL fragment, if any
   $('#btnSidebar').addEventListener('click', () => Commands.exec('view.sidebar'));
   $('#btnPalette').addEventListener('click', () => Commands.exec('palette.commands'));
   $('#btnNew').addEventListener('click', () => Commands.exec('file.new'));
